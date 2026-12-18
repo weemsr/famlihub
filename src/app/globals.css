@@ -17,6 +17,14 @@
   --border-radius: 24px;
   --spacing-unit: 8px;
   --nav-height: 80px;
+  /* Chart series, in fixed order (never reassigned by rank or filter). The
+     order is the colourblind-safety mechanism: each neighbour pair was checked
+     for separation on this surface. Dark mode uses its own steps, below. */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
 }
 
 /* Explicit dark theme (applied by ThemeToggle via data-theme="dark") */
@@ -36,6 +44,11 @@
   --warning-bg: rgba(251, 191, 36, 0.12);
   --warning-fg: #fbbf24;
   --warning-border: rgba(251, 191, 36, 0.3);
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
 }
 
 /* System-preference dark when the user hasn't explicitly chosen a theme. */
@@ -56,6 +69,11 @@
     --warning-bg: rgba(251, 191, 36, 0.12);
     --warning-fg: #fbbf24;
     --warning-border: rgba(251, 191, 36, 0.3);
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
   }
 }
 

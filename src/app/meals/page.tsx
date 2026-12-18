@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { UtensilsCrossed } from 'lucide-react';
+import { UtensilsCrossed, BarChart3, CalendarDays } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { LIMITS, capLen } from '@/lib/limits';
 import Fab from '@/components/Fab';
@@ -12,6 +12,7 @@ import WeekNavigator from './_components/WeekNavigator';
 import DayCard from './_components/DayCard';
 import MealModal from './_components/MealModal';
 import MealRecipeViewer from './_components/MealRecipeViewer';
+import MealInsights from './_components/MealInsights';
 
 function dayLabelFor(iso: string): string {
   const [y, m, d] = iso.split('-').map(Number);
@@ -25,6 +26,7 @@ function dayLabelFor(iso: string): string {
 export default function MealsPage() {
   const [meals, setMeals] = useState<MealItem[]>([]);
   const [recipes, setRecipes] = useState<RecipeItem[]>([]);
+  const [view, setView] = useState<'plan' | 'insights'>('plan');
   const [weekOffset, setWeekOffset] = useState<number>(0);
   // Rolls over at midnight, so the Monday–Sunday window stays correct on a tab
   // that's been open since yesterday.
@@ -224,27 +226,47 @@ export default function MealsPage() {
         icon={UtensilsCrossed}
         color="#CC3333"
         title="Meals"
-        right={weekOffset !== 0 ? (
-          <button
-            type="button"
-            onClick={() => setWeekOffset(0)}
-            className="btn"
-            style={{ padding: '6px 12px', fontSize: '0.85rem', width: 'auto', borderRadius: 999, background: 'var(--surface-hover)', color: 'var(--text-primary)', touchAction: 'manipulation' }}
-          >
-            Today
-          </button>
-        ) : undefined}
+        right={
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {view === 'plan' && weekOffset !== 0 && (
+              <button
+                type="button"
+                onClick={() => setWeekOffset(0)}
+                className="btn"
+                style={{ padding: '6px 12px', fontSize: '0.85rem', width: 'auto', borderRadius: 999, background: 'var(--surface-hover)', color: 'var(--text-primary)', touchAction: 'manipulation' }}
+              >
+                Today
+              </button>
+            )}
+            {/* Switches the whole tab between the weekly planner and usage insights. */}
+            <button
+              type="button"
+              onClick={() => setView(view === 'plan' ? 'insights' : 'plan')}
+              aria-pressed={view === 'insights'}
+              className="btn"
+              style={{
+                padding: '8px 14px', fontSize: '0.85rem', width: 'auto', borderRadius: 999, touchAction: 'manipulation',
+                background: view === 'insights' ? 'var(--accent-color)' : 'var(--surface-hover)',
+                color: view === 'insights' ? 'white' : 'var(--text-primary)',
+              }}
+            >
+              {view === 'plan' ? <><BarChart3 size={16} /> Insights</> : <><CalendarDays size={16} /> Planner</>}
+            </button>
+          </div>
+        }
       />
 
       {snackbar}
-      <WeekNavigator
+      {view === 'insights' && <MealInsights meals={meals} recipes={recipes} today={today} />}
+
+      {view === 'plan' && <WeekNavigator
         weekQualifier={weekQualifier}
         weekRangeLabel={weekRangeLabel}
         onPrev={() => setWeekOffset(w => w - 1)}
         onNext={() => setWeekOffset(w => w + 1)}
-      />
+      />}
 
-      {currentWeek.map(dayObj => (
+      {view === 'plan' && currentWeek.map(dayObj => (
         <DayCard
           key={dayObj.dbKey}
           day={dayObj}
@@ -290,7 +312,7 @@ export default function MealsPage() {
         />
       )}
 
-      {!isModalOpen && !viewMeal && (
+      {view === 'plan' && !isModalOpen && !viewMeal && (
         <Fab
           ariaLabel="Add meal for today"
           onClick={openAddForToday}

@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Plus, ShoppingBag, Trash2, GripVertical } from 'lucide-react';
+import { Plus, ShoppingBag, GripVertical } from 'lucide-react';
 import {
   DndContext, DragOverlay, PointerSensor, KeyboardSensor, useSensor, useSensors,
   closestCenter, pointerWithin, MeasuringStrategy,
@@ -17,6 +17,7 @@ import PageHeader from '@/components/PageHeader';
 import { useUndoDelete } from '@/components/UndoSnackbar';
 import SortableGroceryRow from './_components/SortableGroceryRow';
 import GroceryDropZone from './_components/GroceryDropZone';
+import ClearSectionButton from './_components/ClearSectionButton';
 
 interface GroceryItem {
   id: string;
@@ -154,16 +155,16 @@ export default function GroceriesPage() {
   };
 
   /**
-   * Delete every item in one section. Confirmed first because it's a bulk
-   * action, and still undoable afterwards: the deleted rows are kept whole so
-   * Undo re-inserts them with their original ids, order, and checked state.
+   * Delete every item in one section. The confirmation happens in the button
+   * itself (ClearSectionButton's two-tap arm), and it's still undoable
+   * afterwards: the deleted rows are kept whole so Undo re-inserts them with
+   * their original ids, order, and checked state.
    */
   const clearSection = async (store: GroceryStore, title: string) => {
     const doomed = sectionList(items, store);
     const count = doomed.length;
     if (count === 0) return;
     const noun = `${count} item${count === 1 ? '' : 's'}`;
-    if (typeof window !== 'undefined' && !window.confirm(`Delete all ${noun} from ${title}?`)) return;
 
     const ids = new Set(doomed.map(i => i.id));
     const prevItems = items;
@@ -279,20 +280,11 @@ export default function GroceriesPage() {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 16 }}>
                 <h3 style={{ marginBottom: 0 }}>{title}</h3>
                 {list.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => clearSection(store, title)}
-                    aria-label={`Delete all items from ${title}`}
-                    style={{
-                      display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0,
-                      padding: '6px 10px', fontSize: '0.8rem', fontWeight: 600,
-                      borderRadius: 999, border: '1px solid var(--hairline-strong)',
-                      background: 'transparent', color: 'var(--danger-color)',
-                      cursor: 'pointer', touchAction: 'manipulation',
-                    }}
-                  >
-                    <Trash2 size={14} /> Clear all
-                  </button>
+                  <ClearSectionButton
+                    count={list.length}
+                    sectionTitle={title}
+                    onConfirm={() => clearSection(store, title)}
+                  />
                 )}
               </div>
 

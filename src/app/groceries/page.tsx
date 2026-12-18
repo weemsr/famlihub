@@ -2,7 +2,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Plus, ShoppingBag, Trash2, GripVertical } from 'lucide-react';
 import {
-  DndContext, DragOverlay, PointerSensor, TouchSensor, KeyboardSensor, useSensor, useSensors,
+  DndContext, DragOverlay, PointerSensor, KeyboardSensor, useSensor, useSensors,
   closestCenter, pointerWithin, MeasuringStrategy,
   type CollisionDetection, type DragStartEvent, type DragOverEvent, type DragEndEvent,
 } from '@dnd-kit/core';
@@ -61,14 +61,18 @@ export default function GroceriesPage() {
   const itemsRef = useRef(items);
   useEffect(() => { itemsRef.current = items; }, [items]);
 
-  // The 6px activation distance on the pointer sensor prevents accidental drags
-  // when the user is really just tapping the handle; TouchSensor uses a 200ms
-  // press to avoid hijacking page scrolling.
+  // One pointer sensor covers mouse and touch. Drags only start from the grip,
+  // which has touch-action: none, so there's no page scroll to protect and no
+  // need for a press-and-hold delay — the old 200ms hold was exactly what iOS
+  // reads as "start selecting text". 5px of movement still separates a drag
+  // from a stray tap on the handle.
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
+
+  // If the page unmounts mid-drag, don't leave the whole app unselectable.
+  useEffect(() => () => document.body.classList.remove('is-dragging'), []);
 
   // Fetch is separated from state application (applied in a .then callback)
   // for react-hooks/set-state-in-effect compliance; memoized so the mount
@@ -176,6 +180,11 @@ export default function GroceriesPage() {
   };
 
   const handleDragStart = ({ active }: DragStartEvent) => {
+    // The finger crosses other sections' text and inputs on the way to the
+    // target; make the whole page unselectable for the drag and drop any
+    // selection the long-press already began.
+    document.body.classList.add('is-dragging');
+    window.getSelection()?.removeAllRanges();
     dragSnapshot.current = itemsRef.current;
     setActiveId(String(active.id));
     const dragged = itemsRef.current.find(i => i.id === active.id);
@@ -204,6 +213,7 @@ export default function GroceriesPage() {
   };
 
   const endDrag = () => {
+    document.body.classList.remove('is-dragging');
     dragSnapshot.current = null;
     setActiveId(null);
     setOverStore(null);

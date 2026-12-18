@@ -157,6 +157,18 @@ button.card:active {
   transform: scale(0.98);
 }
 
+/* Set on <body> for the duration of a drag-and-drop. The finger passes over
+   text and inputs on its way to the drop target, and on iOS that extends a text
+   selection across the page. Outranks `.input`'s user-select: text !important
+   on specificity. */
+body.is-dragging,
+body.is-dragging * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-touch-callout: none !important;
+  cursor: grabbing;
+}
+
 /* Inputs */
 .input-group {
   margin-bottom: 16px;

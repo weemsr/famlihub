@@ -9,7 +9,8 @@ import { GripVertical, Trash2 } from 'lucide-react';
  * from useSortable so the user gets clear feedback while moving an item.
  *
  * Only the GripVertical handle starts the drag — taps on the checkbox, label,
- * or delete button still behave normally.
+ * or delete button still behave normally. Dragging starts as soon as the finger
+ * moves on the handle; no press-and-hold, which on iOS invited text selection.
  */
 export default function SortableGroceryRow({
   id,
@@ -41,6 +42,12 @@ export default function SortableGroceryRow({
     justifyContent: 'space-between',
     gap: 8,
     touchAction: 'manipulation',
+    // iOS treats a press-and-hold on text as "start selecting", then extends
+    // the selection as the finger moves — which during a drag lit up rows all
+    // over the page. Grocery rows aren't text anyone needs to copy.
+    WebkitUserSelect: 'none',
+    userSelect: 'none',
+    WebkitTouchCallout: 'none',
   };
 
   return (
@@ -51,6 +58,8 @@ export default function SortableGroceryRow({
           aria-label="Drag to reorder or move to another section"
           {...attributes}
           {...listeners}
+          // Suppress the long-press context menu (Android) on the handle.
+          onContextMenu={e => e.preventDefault()}
           style={{
             padding: 6,
             background: 'transparent',
@@ -59,7 +68,10 @@ export default function SortableGroceryRow({
             color: 'var(--text-secondary)',
             display: 'inline-flex',
             alignItems: 'center',
-            touchAction: 'none', // required for dnd-kit pointer/touch to capture drag
+            touchAction: 'none', // the handle never scrolls the page, so a drag can start immediately
+            WebkitUserSelect: 'none',
+            userSelect: 'none',
+            WebkitTouchCallout: 'none',
           }}
         >
           <GripVertical size={18} />

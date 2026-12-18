@@ -8,6 +8,7 @@ import { cleanRecipeLine } from '@/lib/html';
 import { LIMITS, capLen } from '@/lib/limits';
 import PageHeader from '@/components/PageHeader';
 import { useUndoDelete } from '@/components/UndoSnackbar';
+import { useScrollAnchor } from '@/components/useScrollAnchor';
 import RecipeImporter, { type CreationMode } from './_components/RecipeImporter';
 import RecipeCard, { type RecipeItem } from './_components/RecipeCard';
 
@@ -42,6 +43,7 @@ export default function RecipesPage() {
   const [manualIngredients, setManualIngredients] = useState('');
   const [manualInstructions, setManualInstructions] = useState('');
   const { offerUndo, snackbar } = useUndoDelete();
+  const anchorScroll = useScrollAnchor();
 
   // Fetch is separated from state application so the mount effect applies
   // data in .then callbacks (react-hooks/set-state-in-effect compliant).
@@ -317,7 +319,7 @@ export default function RecipesPage() {
               key={recipe.id}
               recipe={recipe}
               isExpanded={isExpanded}
-              onToggleExpand={() => setExpandedId(isExpanded ? null : recipe.id)}
+              onToggleExpand={header => { anchorScroll(header); setExpandedId(isExpanded ? null : recipe.id); }}
               isEditing={isEditing}
               editTitle={editTitle}
               editIngredients={editIngredients}

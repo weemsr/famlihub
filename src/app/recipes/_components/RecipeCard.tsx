@@ -32,7 +32,8 @@ export default function RecipeCard({
 }: {
   recipe: RecipeItem;
   isExpanded: boolean;
-  onToggleExpand: () => void;
+  /** Receives the tapped header so the page can hold it in place. */
+  onToggleExpand: (header: HTMLElement) => void;
   isEditing: boolean;
   editTitle: string;
   editIngredients: string;
@@ -56,7 +57,7 @@ export default function RecipeCard({
     <div style={{ borderBottom: '1px solid var(--hairline)' }}>
       <div
         style={{ padding: '20px', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-        onClick={() => !isEditing && onToggleExpand()}
+        onClick={e => !isEditing && onToggleExpand(e.currentTarget)}
       >
         <div style={{ flex: 1, paddingRight: 16 }}>
           {isEditing ? (

@@ -26,6 +26,7 @@ export interface RecipeBody {
   image?: string;
   sourceUrl?: string;
   servings?: number; // original yield, used as the base for ingredient scaling
+  favorite?: boolean; // starred in the Recipes tab; absent means not a favorite
 }
 
 export interface MealBody {

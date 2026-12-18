@@ -48,7 +48,7 @@ export default function SortableGroceryRow({
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
         <button
           type="button"
-          aria-label="Drag to reorder"
+          aria-label="Drag to reorder or move to another section"
           {...attributes}
           {...listeners}
           style={{

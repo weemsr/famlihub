@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { asStringArray, type RecipeBody } from '@/lib/types';
 import { cleanRecipeLine } from '@/lib/html';
+import { tidyInstructions } from '@/lib/recipe-extract';
 import IngredientRow from '@/app/recipes/_components/IngredientRow';
 
 /**
@@ -52,7 +53,7 @@ export default function RecipeDisplay({
     : undefined;
 
   const ingredients = asStringArray(body.ingredients);
-  const instructions = asStringArray(body.instructions);
+  const instructions = tidyInstructions(asStringArray(body.instructions).map(cleanRecipeLine));
 
   return (
     <>
@@ -161,7 +162,7 @@ export default function RecipeDisplay({
       ) : (
         <ol style={{ paddingLeft: 24, color: 'var(--text-primary)' }}>
           {instructions.map((inst, i) => (
-            <li key={i} style={{ marginBottom: 12 }}>{cleanRecipeLine(inst)}</li>
+            <li key={i} style={{ marginBottom: 12 }}>{inst}</li>
           ))}
         </ol>
       )}

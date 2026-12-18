@@ -5,7 +5,7 @@ import { safeImageUrl, safeHttpUrl } from '@/lib/url';
 import { parseRecipeYield } from '@/lib/recipe-scale';
 import { asStringArray } from '@/lib/types';
 import { LIMITS, capLen } from '@/lib/limits';
-import { harvestIngredientLists } from '@/lib/recipe-extract';
+import { harvestIngredientLists, tidyInstructions } from '@/lib/recipe-extract';
 import { cleanRecipeLine } from '@/lib/html';
 
 /**
@@ -525,7 +525,9 @@ export async function fetchRecipeFromUrl(url: string) {
     // hold objects or unbounded runs of swept-up DOM text.
     const safeTitle = capLen(cleanRecipeLine(title), LIMITS.title) || 'Untitled Recipe';
     const safeIngredients = toSafeLines(ingredients);
-    const safeInstructions = toSafeLines(instructions);
+    // Clean first so headings and step numbers are recognisable, fold headings
+    // into their steps, then re-apply the caps to the merged lines.
+    const safeInstructions = toSafeLines(tidyInstructions(toSafeLines(instructions)));
 
     if (safeIngredients.length === 0 && safeInstructions.length === 0) {
       throw new Error("Could not extract ingredients. The site might be using an unconventional layout or blocking automated analysis.");

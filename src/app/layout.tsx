@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import BottomNav from '@/components/BottomNav';
 import AuthProvider from '@/components/AuthProvider';
+import OfflineSupport from '@/components/OfflineSupport';
 
 export const metadata: Metadata = {
   title: 'FamLi Hub',
@@ -57,6 +58,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: noFlashThemeScript }} />
       </head>
       <body>
+        <OfflineSupport />
         <AuthProvider>
           <main className="container">
             {children}

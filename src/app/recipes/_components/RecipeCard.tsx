@@ -1,6 +1,6 @@
 "use client";
 import Image from 'next/image';
-import { ChevronDown, ChevronUp, Trash2, Edit2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Trash2, Edit2, Star } from 'lucide-react';
 import { type RecipeBody } from '@/lib/types';
 import { safeImageUrl, safeHttpUrl } from '@/lib/url';
 import RecipeDisplay from '@/components/RecipeDisplay';
@@ -29,10 +29,14 @@ export default function RecipeCard({
   onChangeEditInstructions,
   onChangeEditServings,
   onDelete,
+  favorite,
+  onToggleFavorite,
+  matchHint,
 }: {
   recipe: RecipeItem;
   isExpanded: boolean;
-  onToggleExpand: () => void;
+  /** Receives the tapped header so the page can hold it in place. */
+  onToggleExpand: (header: HTMLElement) => void;
   isEditing: boolean;
   editTitle: string;
   editIngredients: string;
@@ -47,6 +51,10 @@ export default function RecipeCard({
   onChangeEditInstructions: (v: string) => void;
   onChangeEditServings: (v: string) => void;
   onDelete: (id: string) => void;
+  favorite: boolean;
+  onToggleFavorite: (id: string) => void;
+  /** The ingredient line that matched the search, when the title did not. */
+  matchHint?: string;
 }) {
   const body: RecipeBody = recipe.body || {};
   const safeImage = safeImageUrl(body.image);
@@ -56,9 +64,9 @@ export default function RecipeCard({
     <div style={{ borderBottom: '1px solid var(--hairline)' }}>
       <div
         style={{ padding: '20px', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-        onClick={() => !isEditing && onToggleExpand()}
+        onClick={e => !isEditing && onToggleExpand(e.currentTarget)}
       >
-        <div style={{ flex: 1, paddingRight: 16 }}>
+        <div style={{ flex: 1, minWidth: 0, paddingRight: 8 }}>
           {isEditing ? (
             <input
               type="text"
@@ -71,6 +79,11 @@ export default function RecipeCard({
           ) : (
             <>
               <h3 style={{ marginBottom: 4 }}>{recipe.title}</h3>
+              {matchHint && (
+                <div className="text-sm" style={{ color: 'var(--text-secondary)', marginBottom: 4 }}>
+                  Contains: {matchHint}
+                </div>
+              )}
               {safeSource && (
                 <a
                   href={safeSource}
@@ -110,6 +123,19 @@ export default function RecipeCard({
             </>
           ) : (
             <>
+              <button
+                type="button"
+                aria-label={favorite ? `Remove ${recipe.title} from favorites` : `Add ${recipe.title} to favorites`}
+                aria-pressed={favorite}
+                onClick={e => { e.stopPropagation(); onToggleFavorite(recipe.id); }}
+                style={{
+                  padding: '4px 2px', background: 'transparent', border: 'none', cursor: 'pointer',
+                  display: 'inline-flex', touchAction: 'manipulation',
+                  color: favorite ? '#D99A00' : 'var(--text-secondary)',
+                }}
+              >
+                <Star size={20} fill={favorite ? 'currentColor' : 'none'} />
+              </button>
               <button
                 className="btn"
                 style={{ padding: '4px 8px', background: 'transparent', color: 'var(--text-secondary)', width: 'auto' }}

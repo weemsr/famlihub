@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as cheerio from 'cheerio';
-import { harvestIngredientLists, looksLikeIngredient } from '../recipe-extract';
+import { harvestIngredientLists, looksLikeIngredient, tidyInstructions } from '../recipe-extract';
 
 const run = (html: string) => harvestIngredientLists(cheerio.load(html));
 
@@ -72,5 +72,43 @@ describe('harvestIngredientLists', () => {
 
   it('returns nothing when the page has no ingredient-shaped lists', () => {
     expect(run('<div><ul><li>Home</li><li>About</li><li>Contact</li></ul></div>')).toEqual([]);
+  });
+});
+
+describe('tidyInstructions', () => {
+  it('folds a section heading into the step that follows it', () => {
+    // Regression: foodiefiber imported 14 "steps", half of them headings.
+    expect(tidyInstructions([
+      '1. Cooking the Pasta:',
+      'Start by bringing a large pot of salted water to a boil.',
+      '2. Sautéing the Garlic and Shrimp:',
+      'While your pasta cooks, heat your olive oil.',
+      'Remove from heat and sprinkle parsley on top.',
+    ])).toEqual([
+      'Cooking the Pasta: Start by bringing a large pot of salted water to a boil.',
+      'Sautéing the Garlic and Shrimp: While your pasta cooks, heat your olive oil.',
+      'Remove from heat and sprinkle parsley on top.',
+    ]);
+  });
+
+  it('drops leading step numbers but not quantities', () => {
+    expect(tidyInstructions(['1. Preheat the oven.', '2) Mix.', 'Step 3: Bake.'])).toEqual(['Preheat the oven.', 'Mix.', 'Bake.']);
+    expect(tidyInstructions(['2 cups of water go in first.', '1.5 cups of stock follow.']))
+      .toEqual(['2 cups of water go in first.', '1.5 cups of stock follow.']);
+  });
+
+  it('keeps a trailing or doubled heading rather than losing it', () => {
+    expect(tidyInstructions(['Prep:', 'Sauce:', 'Whisk everything.', 'To serve:']))
+      .toEqual(['Prep:', 'Sauce: Whisk everything.', 'To serve:']);
+  });
+
+  it('leaves a long sentence ending in a colon alone', () => {
+    const long = 'Combine the following in a large bowl, stirring well between each addition so nothing clumps:';
+    expect(tidyInstructions([long, 'Flour.'])).toEqual([long, 'Flour.']);
+  });
+
+  it('is idempotent', () => {
+    const once = tidyInstructions(['1. Cooking the Pasta:', 'Boil water.', '2. Serve.']);
+    expect(tidyInstructions(once)).toEqual(once);
   });
 });

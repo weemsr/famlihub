@@ -6,6 +6,7 @@ import { LIMITS, capLen } from '@/lib/limits';
 import Fab from '@/components/Fab';
 import PageHeader from '@/components/PageHeader';
 import { useUndoDelete } from '@/components/UndoSnackbar';
+import { useScrollAnchor } from '@/components/useScrollAnchor';
 import PasteButton from '@/components/PasteButton';
 
 interface NoteItem {
@@ -28,6 +29,7 @@ export default function NotesPage() {
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
   const editBodyRef = useRef<HTMLTextAreaElement | null>(null);
   const { offerUndo, snackbar } = useUndoDelete();
+  const anchorScroll = useScrollAnchor();
 
   /**
    * Insert clipboard text at the caret (or replace the selection), matching
@@ -236,7 +238,7 @@ export default function NotesPage() {
             <div style={{ padding: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
               <button
                 type="button"
-                onClick={() => setExpandedId(isExpanded ? null : note.id)}
+                onClick={e => { anchorScroll(e.currentTarget); setExpandedId(isExpanded ? null : note.id); }}
                 aria-expanded={isExpanded}
                 style={{
                   flex: 1,

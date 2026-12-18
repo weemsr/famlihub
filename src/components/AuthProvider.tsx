@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase';
+import { supabase, isOffline, lastKnownUser, rememberUser } from '@/lib/supabase';
 import type { Session } from '@supabase/supabase-js';
 
 export default function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
+  // Signed in on this device, but offline so there is no live session to show
+  // for it. The app renders read-only from what the service worker cached.
+  const [offlineUser, setOfflineUser] = useState(false);
 
   // Auth fields
   const [email, setEmail] = useState('');
@@ -15,20 +18,42 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
   const [msg, setMsg] = useState('');
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    const applySession = () => supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
+      if (session) rememberUser(session.user);
+      // No live session: stay in the app only if we're offline and someone was
+      // signed in here. Online with no session means genuinely signed out.
+      setOfflineUser(!session && isOffline() && lastKnownUser() !== null);
       setLoading(false);
     }).catch(() => {
+      setOfflineUser(isOffline() && lastKnownUser() !== null);
       setLoading(false);
     });
+    applySession();
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       setSession(session);
+      if (session) {
+        rememberUser(session.user);
+        setOfflineUser(false);
+      }
+      if (event === 'SIGNED_OUT') {
+        // Drop everything kept for offline use, so the next person to use this
+        // device can't open the app offline and see the previous lists.
+        rememberUser(null);
+        setOfflineUser(false);
+        navigator.serviceWorker?.controller?.postMessage({ type: 'SIGNED_OUT' });
+      }
     });
 
-    return () => subscription.unsubscribe();
+    // Back online: swap the offline stand-in for the real session.
+    window.addEventListener('online', applySession);
+    return () => {
+      subscription.unsubscribe();
+      window.removeEventListener('online', applySession);
+    };
   }, []);
 
   const handleAuth = async (e: React.FormEvent) => {
@@ -54,7 +79,7 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
 
   if (loading) return <div className="container" style={{paddingTop: 100, textAlign: 'center'}}>Loading Family Hub... ✨</div>;
 
-  if (!session) {
+  if (!session && !offlineUser) {
     return (
       <div className="container" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <form onSubmit={handleAuth} className="card" style={{ width: '100%', maxWidth: 400, marginTop: '20vh' }}>

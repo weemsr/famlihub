@@ -2,9 +2,26 @@
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { CheckSquare, ShoppingCart, Utensils, PenTool, Package, Calendar as CalIcon } from 'lucide-react';
+import { CheckSquare, ShoppingCart, Utensils, UtensilsCrossed, Wrench, PenTool, Package, Calendar as CalIcon } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import ThemeToggle from '@/components/ThemeToggle';
+import { useToday } from '@/components/useToday';
+import type { MaintenanceBody, MealBody } from '@/lib/types';
+import { isoDay, statusFor, type Status } from '@/app/maintenance/_components/utils';
+
+interface TodayMeal { id: string; slot: string; title: string }
+interface UpkeepDue { id: string; title: string; status: Status; daysFromNow: number }
+
+const SLOT_ORDER = ['Breakfast', 'Lunch', 'Dinner'];
+
+/** "3 days overdue", "due today", "due in 5 days", "never done". */
+function dueLabel(u: UpkeepDue): string {
+  if (u.status === 'never-done') return 'never done';
+  const n = Math.abs(u.daysFromNow);
+  const days = `${n} day${n === 1 ? '' : 's'}`;
+  if (u.status === 'overdue') return `${days} overdue`;
+  return u.daysFromNow === 0 ? 'due today' : `due in ${days}`;
+}
 
 interface GoogleEvent {
   uid: string;
@@ -28,6 +45,53 @@ export default function Home() {
   const [todayEvents, setTodayEvents] = useState<GoogleEvent[] | null>(null);
   const [calendarConnected, setCalendarConnected] = useState<boolean | null>(null);
   const [todayError, setTodayError] = useState<string | null>(null);
+
+  // Rolls over at midnight, so a Home tab left open shows the right day's meals.
+  const todayIso = isoDay(useToday());
+  const [todayMeals, setTodayMeals] = useState<TodayMeal[] | null>(null);
+  const [upkeepDue, setUpkeepDue] = useState<UpkeepDue[]>([]);
+
+  const loadTodayMeals = useCallback(() => {
+    const run = async (): Promise<TodayMeal[] | null> => {
+      const { data: userData } = await supabase.auth.getUser();
+      if (!userData.user) return null;
+      const { data: meals } = await supabase.from('items').select('id,body')
+        .eq('type', 'meal').eq('body->>day', todayIso);
+      if (!meals) return null;
+      const rows = meals as unknown as { id: string; body: MealBody }[];
+
+      // Meals store only the recipe's id; look the titles up in one query.
+      const recipeIds = [...new Set(rows.map(m => m.body?.recipeId).filter((id): id is string => !!id))];
+      const titles = new Map<string, string>();
+      if (recipeIds.length > 0) {
+        const { data: recipes } = await supabase.from('items').select('id,title').eq('type', 'recipe').in('id', recipeIds);
+        for (const r of (recipes ?? []) as { id: string; title: string }[]) titles.set(r.id, r.title);
+      }
+      return rows
+        .map(m => ({
+          id: m.id,
+          slot: m.body?.mealId || '',
+          title: (m.body?.recipeId && titles.get(m.body.recipeId)) || m.body?.customName || 'Meal',
+        }))
+        .sort((a, b) => SLOT_ORDER.indexOf(a.slot) - SLOT_ORDER.indexOf(b.slot));
+    };
+    run().then(m => { if (m) setTodayMeals(m); });
+  }, [todayIso]);
+
+  const loadUpkeep = useCallback(() => {
+    const run = async (): Promise<UpkeepDue[] | null> => {
+      const { data: userData } = await supabase.auth.getUser();
+      if (!userData.user) return null;
+      const { data } = await supabase.from('items').select('id,title,body').eq('type', 'maintenance');
+      if (!data) return null;
+      return (data as unknown as { id: string; title: string; body: MaintenanceBody | null }[])
+        .map(it => ({ id: it.id, title: it.title, ...statusFor(it.body || { intervalDays: 0 }, todayIso) }))
+        // Same definition of "needs attention" as the Upkeep tab's filter.
+        .filter(it => it.status !== 'on-track')
+        .sort((a, b) => a.daysFromNow - b.daysFromNow || a.title.localeCompare(b.title));
+    };
+    run().then(u => { if (u) setUpkeepDue(u); });
+  }, [todayIso]);
 
   // Fetch is separated from state application so the mount effect applies
   // data in a .then callback (react-hooks/set-state-in-effect compliant).
@@ -122,6 +186,8 @@ export default function Home() {
   useEffect(() => {
     loadCounts();
     loadTodayEvents();
+    loadTodayMeals();
+    loadUpkeep();
 
     // Keep counts live: any insert/update/delete on items (scoped to this
     // user by RLS) refreshes the dashboard. Setting-row changes (like the
@@ -136,6 +202,10 @@ export default function Home() {
           loadCounts();
           const newRow = payload.new as { type?: string } | null;
           const oldRow = payload.old as { type?: string } | null;
+          const types = [newRow?.type, oldRow?.type];
+          // A renamed recipe changes what tonight's dinner is called.
+          if (types.includes('meal') || types.includes('recipe')) loadTodayMeals();
+          if (types.includes('maintenance')) loadUpkeep();
           if (newRow?.type === 'setting' || oldRow?.type === 'setting') {
             loadTodayEvents();
           }
@@ -146,7 +216,7 @@ export default function Home() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [loadCounts, loadTodayEvents]);
+  }, [loadCounts, loadTodayEvents, loadTodayMeals, loadUpkeep]);
 
   return (
     <div>
@@ -170,11 +240,74 @@ export default function Home() {
             // when the session becomes null; no full-page reload needed.
             void supabase.auth.signOut();
           }}
-          style={{ background: 'rgba(255,0,0,0.1)', border: '1px solid rgba(255,0,0,0.2)', padding: '6px 12px', borderRadius: 8, color: 'var(--danger-color)', fontWeight: '600', fontSize: '14px', cursor: 'pointer' }}
+          // Deliberately quiet: it was the loudest thing on the page, in red,
+          // for an action taken a few times a year.
+          style={{ background: 'transparent', border: '1px solid var(--hairline-strong)', padding: '8px 14px', borderRadius: 999, color: 'var(--text-secondary)', fontWeight: 600, fontSize: '13px', cursor: 'pointer', touchAction: 'manipulation' }}
         >
           Sign Out
         </button>
       </div>
+
+      {/* Today's meals — "what's for dinner" is the question Home gets asked most */}
+      <div className="card">
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <UtensilsCrossed size={20} style={{ color: 'var(--accent-color)' }} />
+            <h3 style={{ marginBottom: 0 }}>Today&apos;s Meals</h3>
+          </div>
+          <Link href="/meals" style={{ fontSize: '0.8rem', color: 'var(--accent-color)', fontWeight: 600 }}>
+            Open
+          </Link>
+        </div>
+        {todayMeals === null && <div className="skeleton" style={{ height: 14, width: '55%' }} />}
+        {todayMeals !== null && todayMeals.length === 0 && (
+          <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+            Nothing planned for today. <Link href="/meals" style={{ color: 'var(--accent-color)', fontWeight: 600 }}>Plan a meal</Link>.
+          </p>
+        )}
+        {todayMeals !== null && todayMeals.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {todayMeals.map(m => (
+              <div key={m.id} style={{ display: 'flex', gap: 10, alignItems: 'baseline', padding: '8px 10px', borderRadius: 8, background: 'var(--surface-hover)' }}>
+                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--accent-color)', letterSpacing: 0.4, textTransform: 'uppercase', minWidth: 68, flexShrink: 0 }}>
+                  {m.slot}
+                </span>
+                <span style={{ fontSize: '0.95rem', fontWeight: 600, color: 'var(--text-primary)', minWidth: 0 }}>{m.title}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Shown only when something actually needs doing, to keep Home short. */}
+      {upkeepDue.length > 0 && (
+        <div className="card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <Wrench size={20} style={{ color: 'var(--accent-color)' }} />
+              <h3 style={{ marginBottom: 0 }}>Upkeep Due ({upkeepDue.length})</h3>
+            </div>
+            <Link href="/maintenance" style={{ fontSize: '0.8rem', color: 'var(--accent-color)', fontWeight: 600 }}>
+              Open
+            </Link>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {upkeepDue.slice(0, 3).map(u => (
+              <div key={u.id} style={{ display: 'flex', gap: 10, alignItems: 'baseline', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: 'var(--surface-hover)' }}>
+                <span style={{ fontSize: '0.92rem', fontWeight: 600, color: 'var(--text-primary)', minWidth: 0 }}>{u.title}</span>
+                <span style={{ fontSize: '0.78rem', fontWeight: 600, flexShrink: 0, color: u.status === 'overdue' ? 'var(--danger-color)' : 'var(--text-secondary)' }}>
+                  {dueLabel(u)}
+                </span>
+              </div>
+            ))}
+            {upkeepDue.length > 3 && (
+              <Link href="/maintenance" style={{ fontSize: '0.82rem', color: 'var(--accent-color)', fontWeight: 600, marginTop: 4, textAlign: 'center' }}>
+                View all {upkeepDue.length} →
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Today's Calendar — glanceable agenda for right now */}
       <div className="card">

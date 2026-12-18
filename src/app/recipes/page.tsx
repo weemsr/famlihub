@@ -1,13 +1,15 @@
 "use client";
 import { useState, useEffect, useCallback } from 'react';
-import { Search, NotebookText } from 'lucide-react';
+import { Search, NotebookText, Star } from 'lucide-react';
 import { fetchRecipeFromUrl } from '@/app/actions/recipe';
 import { supabase } from '@/lib/supabase';
 import { asStringArray, hadStoredContent, type RecipeBody } from '@/lib/types';
 import { cleanRecipeLine } from '@/lib/html';
+import { isFavorite, matchRecipe } from '@/lib/recipe-search';
 import { LIMITS, capLen } from '@/lib/limits';
 import PageHeader from '@/components/PageHeader';
 import { useUndoDelete } from '@/components/UndoSnackbar';
+import { useScrollAnchor } from '@/components/useScrollAnchor';
 import RecipeImporter, { type CreationMode } from './_components/RecipeImporter';
 import RecipeCard, { type RecipeItem } from './_components/RecipeCard';
 
@@ -27,6 +29,7 @@ export default function RecipesPage() {
   const [listLoading, setListLoading] = useState(() => recipesCache === null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -42,6 +45,7 @@ export default function RecipesPage() {
   const [manualIngredients, setManualIngredients] = useState('');
   const [manualInstructions, setManualInstructions] = useState('');
   const { offerUndo, snackbar } = useUndoDelete();
+  const anchorScroll = useScrollAnchor();
 
   // Fetch is separated from state application so the mount effect applies
   // data in .then callbacks (react-hooks/set-state-in-effect compliant).
@@ -251,7 +255,25 @@ export default function RecipesPage() {
     }
   };
 
-  const filtered = recipes.filter(r => (r.title || '').toLowerCase().includes(search.toLowerCase()));
+  const toggleFavorite = async (id: string) => {
+    const recipe = recipes.find(r => r.id === id);
+    if (!recipe) return;
+    // Stored on the recipe itself, so it follows the recipe to every device.
+    // The key is removed rather than set false to keep unstarred rows as-is.
+    const body: RecipeBody = { ...recipe.body };
+    if (isFavorite(recipe)) delete body.favorite; else body.favorite = true;
+    const prevRecipes = recipes;
+    setRecipes(recipes.map(r => (r.id === id ? { ...r, body } : r)));
+    const { error } = await supabase.from('items').update({ body }).eq('id', id);
+    if (error) setRecipes(prevRecipes);
+  };
+
+  const favoriteCount = recipes.filter(isFavorite).length;
+  // Search matches ingredients as well as titles; `match.ingredient` says which
+  // line hit, so a recipe that appears for "shrimp" can show why.
+  const filtered = recipes
+    .map(recipe => ({ recipe, match: matchRecipe(recipe, search) }))
+    .filter(({ recipe, match }) => match.matched && (!favoritesOnly || isFavorite(recipe)));
 
   return (
     <div>
@@ -285,12 +307,37 @@ export default function RecipesPage() {
           <input
             type="text"
             className="input"
-            placeholder="Search your cookbook..."
+            placeholder="Search by name or ingredient..."
             value={search}
             onChange={e => setSearch(e.target.value)}
             style={{ paddingLeft: 44 }}
           />
         </div>
+      </div>
+
+      <div style={{ display: 'flex', gap: 4, background: 'var(--surface-hover)', padding: 4, borderRadius: 999, marginBottom: 16 }}>
+        {([false, true] as const).map(favs => {
+          const active = favoritesOnly === favs;
+          return (
+            <button
+              key={String(favs)}
+              type="button"
+              onClick={() => setFavoritesOnly(favs)}
+              aria-pressed={active}
+              style={{
+                flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                padding: '8px 6px', fontSize: '0.85rem', fontWeight: 700, borderRadius: 999,
+                background: active ? 'var(--surface-color)' : 'transparent',
+                color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                boxShadow: active ? '0 1px 4px var(--hairline-strong)' : 'none',
+                border: 'none', cursor: 'pointer', touchAction: 'manipulation',
+              }}
+            >
+              {favs && <Star size={14} fill="currentColor" style={{ color: '#D99A00' }} />}
+              {favs ? `Favorites (${favoriteCount})` : `All (${recipes.length})`}
+            </button>
+          );
+        })}
       </div>
 
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
@@ -306,10 +353,14 @@ export default function RecipesPage() {
         )}
 
         {!(listLoading && recipes.length === 0) && filtered.length === 0 && (
-          <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-secondary)' }}>No recipes found.</div>
+          <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-secondary)' }}>
+            {favoritesOnly && favoriteCount === 0
+              ? 'No favorites yet. Tap the star on a recipe to add one.'
+              : 'No recipes found.'}
+          </div>
         )}
 
-        {filtered.map(recipe => {
+        {filtered.map(({ recipe, match }) => {
           const isExpanded = expandedId === recipe.id;
           const isEditing = editingId === recipe.id;
           return (
@@ -317,7 +368,7 @@ export default function RecipesPage() {
               key={recipe.id}
               recipe={recipe}
               isExpanded={isExpanded}
-              onToggleExpand={() => setExpandedId(isExpanded ? null : recipe.id)}
+              onToggleExpand={header => { anchorScroll(header); setExpandedId(isExpanded ? null : recipe.id); }}
               isEditing={isEditing}
               editTitle={editTitle}
               editIngredients={editIngredients}
@@ -332,6 +383,9 @@ export default function RecipesPage() {
               onChangeEditInstructions={setEditInstructions}
               onChangeEditServings={setEditServings}
               onDelete={deleteRecipe}
+              favorite={isFavorite(recipe)}
+              onToggleFavorite={toggleFavorite}
+              matchHint={match.ingredient}
             />
           );
         })}

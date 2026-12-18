@@ -89,3 +89,42 @@ export function harvestIngredientLists($: cheerio.CheerioAPI): string[] {
   }
   return out;
 }
+
+/** "1. ", "2) ", "Step 3: " at the start of a step. Steps render in a numbered
+ *  list, so a number carried over from the source page shows up twice. Needs
+ *  punctuation and a space, so "2 cups" and "1.5 cups" are left alone. */
+const STEP_NUMBER = /^\s*(?:step\s*)?\d{1,2}\s*[.):]\s+/i;
+
+/**
+ * Tidy scraped instruction lines for a numbered list.
+ *
+ * Pages without structured data mark sections of the method with short
+ * headings — "1. Cooking the Pasta:" — which the DOM fallback picks up as steps
+ * in their own right. A 7-step recipe then renders as 14 numbered items, half
+ * of them titles, each with a doubled number. A heading is folded into the step
+ * that follows it ("Cooking the Pasta: Start by bringing…") and leading step
+ * numbers are dropped.
+ *
+ * Pure and idempotent, so it runs at import and again at render — recipes saved
+ * before this existed read correctly without being rewritten.
+ */
+export function tidyInstructions(lines: string[]): string[] {
+  const out: string[] = [];
+  let heading: string | null = null;
+
+  for (const raw of lines) {
+    const line = raw.replace(STEP_NUMBER, '').trim();
+    if (!line) continue;
+
+    if (line.length <= 60 && line.endsWith(':')) {
+      // Two headings in a row: nothing to fold the first into, so keep it.
+      if (heading) out.push(heading);
+      heading = line;
+      continue;
+    }
+    out.push(heading ? `${heading} ${line}` : line);
+    heading = null;
+  }
+  if (heading) out.push(heading);
+  return out;
+}

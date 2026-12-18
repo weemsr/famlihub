@@ -161,6 +161,24 @@ The app has a web app manifest and iOS meta tags for "Add to Home Screen"
 (standalone launch, theme-matched status bar). Icons are square PNGs generated
 from the masthead (`icon-192`, `icon-512`, a padded `icon-maskable-512` for
 Android's shape masking, and a 180px `apple-touch-icon`); regenerate them from
-`logo3.png` with `sharp` if the logo changes. A service worker for offline read
-of recipes is flagged as a future upgrade — Next.js 16 + Turbopack integration
-is currently best handled as a dedicated pass.
+`logo3.png` with `sharp` if the logo changes.
+
+### Offline (read-only)
+
+`public/sw.js` lets the app open with no connection and show the lists it last
+loaded. It is deliberately read-only: nothing is queued, and an edit made
+offline simply fails the way any failed save does. A banner says so.
+
+- **Shell cache** — every tab's HTML plus the JS/CSS it references, built at
+  install and rebuilt into a fresh cache whenever a deploy changes the HTML.
+- **Data cache** — the last successful Supabase reads for one signed-in user.
+  Cleared on sign-out and whenever a different user's request is seen.
+- Online behaviour is unchanged: pages and data are network-first, with a 4s
+  fallback to cache on a stalled connection.
+- `src/lib/supabase.ts` answers `getUser()` / `getSession()` immediately while
+  the browser is offline. Without that, supabase-js retries a token refresh for
+  up to 30 seconds and then reports no user, so nothing would ever be requested.
+- The worker registers in production builds only.
+
+To retire it, ship a `sw.js` that calls `self.registration.unregister()` and
+deletes the `famli-*` caches.

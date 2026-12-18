@@ -1,19 +1,22 @@
 "use client";
-import { useState, useEffect, useMemo, useCallback } from 'react';
-import { Plus, ShoppingBag } from 'lucide-react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { Plus, ShoppingBag, Trash2, GripVertical } from 'lucide-react';
 import {
-  DndContext, PointerSensor, TouchSensor, KeyboardSensor, useSensor, useSensors,
-  closestCenter, type DragEndEvent,
+  DndContext, DragOverlay, PointerSensor, TouchSensor, KeyboardSensor, useSensor, useSensors,
+  closestCenter, pointerWithin, MeasuringStrategy,
+  type CollisionDetection, type DragStartEvent, type DragOverEvent, type DragEndEvent,
 } from '@dnd-kit/core';
-import {
-  SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy, arrayMove,
-} from '@dnd-kit/sortable';
+import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { supabase } from '@/lib/supabase';
 import { groceryOrderStamp, type GroceryBody, type GroceryStore } from '@/lib/types';
 import { LIMITS, capLen } from '@/lib/limits';
+import {
+  effectiveOrder, planDrop, sectionList, storeFromContainerId, storeOf, withPlacement,
+} from '@/lib/grocery-order';
 import PageHeader from '@/components/PageHeader';
 import { useUndoDelete } from '@/components/UndoSnackbar';
 import SortableGroceryRow from './_components/SortableGroceryRow';
+import GroceryDropZone from './_components/GroceryDropZone';
 
 interface GroceryItem {
   id: string;
@@ -23,49 +26,44 @@ interface GroceryItem {
   created_at?: string;
 }
 
-/**
- * Sort rule: one continuous number line. An item's effective sort key is its
- * `body.order` when set, otherwise its `created_at` epoch ms. Both
- * Groceries-tab adds and Recipe-page "+ Add to grocery" stamp `order = Date.now()`
- * on insert, so new items always land below everything else. Legacy rows
- * without an `order` keep their creation-time position via the same scale.
- */
-function effectiveOrder(item: GroceryItem): number {
-  const o = item.body?.order;
-  if (typeof o === 'number') return o;
-  return item.created_at ? new Date(item.created_at).getTime() : 0;
-}
-
-function compareGrocery(a: GroceryItem, b: GroceryItem): number {
-  return effectiveOrder(a) - effectiveOrder(b);
-}
+const SECTIONS: { store: GroceryStore; title: string }[] = [
+  { store: 'regular', title: 'Regular Groceries' },
+  { store: 'costco', title: 'Costco Run' },
+  { store: 'asian', title: 'Asian Market' },
+];
 
 /**
- * Compute the new `order` for an item dropped between two neighbors. Uses the
- * midpoint of the neighbors' effective orders so only the moved row needs a
- * DB write. Drops at the edges anchor relative to the neighbor we have.
+ * Prefer whatever the pointer is actually over, and among those prefer a row
+ * to a section's drop zone (the zone sits behind its rows). Keyboard drags
+ * have no pointer, so they fall back to the nearest centre.
  */
-function orderForDrop(sortedList: GroceryItem[], destIndex: number): number {
-  const before = sortedList[destIndex - 1];
-  const after = sortedList[destIndex + 1];
-  if (before && after) return (effectiveOrder(before) + effectiveOrder(after)) / 2;
-  if (before) return effectiveOrder(before) + 1;
-  if (after) return effectiveOrder(after) - 1;
-  return Date.now();
-}
+const collisionDetection: CollisionDetection = args => {
+  const hits = pointerWithin(args);
+  if (hits.length > 0) {
+    const rows = hits.filter(h => storeFromContainerId(String(h.id)) === null);
+    return rows.length > 0 ? rows : hits;
+  }
+  return closestCenter(args);
+};
 
 export default function GroceriesPage() {
   const [items, setItems] = useState<GroceryItem[]>([]);
-  const [regularInput, setRegularInput] = useState('');
-  const [costcoInput, setCostcoInput] = useState('');
-  const [asianInput, setAsianInput] = useState('');
+  const [inputs, setInputs] = useState<Record<GroceryStore, string>>({ regular: '', costco: '', asian: '' });
   const [loaded, setLoaded] = useState(false);
   const { offerUndo, snackbar } = useUndoDelete();
 
-  // Sensors tuned for mobile + desktop. The 6px activation distance on the
-  // pointer sensor prevents accidental drags when the user is really just
-  // tapping the handle; TouchSensor uses a 200ms press to avoid hijacking
-  // page scrolling.
+  // Drag state. The snapshot is the list as it was when the drag began: it is
+  // both the revert point and how we tell whether the drop changed anything.
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [overStore, setOverStore] = useState<GroceryStore | null>(null);
+  const [originStore, setOriginStore] = useState<GroceryStore | null>(null);
+  const dragSnapshot = useRef<GroceryItem[] | null>(null);
+  const itemsRef = useRef(items);
+  useEffect(() => { itemsRef.current = items; }, [items]);
+
+  // The 6px activation distance on the pointer sensor prevents accidental drags
+  // when the user is really just tapping the handle; TouchSensor uses a 200ms
+  // press to avoid hijacking page scrolling.
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
@@ -79,55 +77,44 @@ export default function GroceriesPage() {
     const fetchItems = async (): Promise<GroceryItem[] | null> => {
       const { data: userData } = await supabase.auth.getUser();
       if (!userData.user) return null;
-
-      const { data } = await supabase.from('items')
-        .select('*')
-        .eq('type', 'grocery');
-
+      const { data } = await supabase.from('items').select('*').eq('type', 'grocery');
       return (data as unknown as GroceryItem[]) ?? null;
     };
-    fetchItems().then(d => { if (d) setItems(d); setLoaded(true); });
+    fetchItems().then(d => {
+      // Don't let a realtime refresh yank the list out from under a drag in
+      // progress; the drop's own write triggers a fresh load afterwards.
+      if (d && !dragSnapshot.current) setItems(d);
+      setLoaded(true);
+    });
   }, []);
 
   useEffect(() => {
     loadItems();
     const channel = supabase.channel('realtime:groceries')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'items', filter: "type=eq.grocery" }, () => {
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'items', filter: 'type=eq.grocery' }, () => {
         loadItems();
       })
       .subscribe();
     return () => { supabase.removeChannel(channel); };
   }, [loadItems]);
 
-  // Pre-sorted, per-store lists. Memoized so drag operations don't re-sort
-  // every keystroke in the inputs.
-  const { regularItems, costcoItems, asianItems } = useMemo(() => {
-    const sorted = [...items].sort(compareGrocery);
-    return {
-      regularItems: sorted.filter(i => i.body?.store === 'regular' || !i.body?.store),
-      costcoItems:  sorted.filter(i => i.body?.store === 'costco'),
-      asianItems:   sorted.filter(i => i.body?.store === 'asian'),
-    };
-  }, [items]);
+  const lists = useMemo(() => ({
+    regular: sectionList(items, 'regular'),
+    costco: sectionList(items, 'costco'),
+    asian: sectionList(items, 'asian'),
+  }), [items]);
 
   const addItem = async (store: GroceryStore) => {
-    let text = '';
-    if (store === 'regular') text = regularInput.trim();
-    if (store === 'costco') text = costcoInput.trim();
-    if (store === 'asian') text = asianInput.trim();
+    const text = capLen(inputs[store].trim(), LIMITS.title);
     if (!text) return;
-    text = capLen(text, LIMITS.title);
 
     const { data: userData } = await supabase.auth.getUser();
     if (!userData.user) return;
 
+    const previous = inputs[store];
+    setInputs(prev => ({ ...prev, [store]: '' }));
+
     const body: GroceryBody = { store, order: groceryOrderStamp() };
-
-    const prevRegular = regularInput, prevCostco = costcoInput, prevAsian = asianInput;
-    if (store === 'regular') setRegularInput('');
-    if (store === 'costco') setCostcoInput('');
-    if (store === 'asian') setAsianInput('');
-
     const { data, error } = await supabase.from('items').insert({
       type: 'grocery',
       title: text,
@@ -136,12 +123,9 @@ export default function GroceriesPage() {
     }).select().single();
 
     if (error) {
-      if (store === 'regular') setRegularInput(prevRegular);
-      if (store === 'costco') setCostcoInput(prevCostco);
-      if (store === 'asian') setAsianInput(prevAsian);
+      setInputs(prev => ({ ...prev, [store]: previous }));
       return;
     }
-
     // Show it immediately instead of waiting for the realtime echo.
     if (data) setItems(prev => [...prev, data as unknown as GroceryItem]);
   };
@@ -166,84 +150,208 @@ export default function GroceriesPage() {
   };
 
   /**
-   * Drag end handler factory: closes over the store-specific list. Optimistic
-   * UI moves the row immediately; only the moved row's `order` is written to
-   * the DB. On error we revert.
+   * Delete every item in one section. Confirmed first because it's a bulk
+   * action, and still undoable afterwards: the deleted rows are kept whole so
+   * Undo re-inserts them with their original ids, order, and checked state.
    */
-  const handleDragEnd = (list: GroceryItem[]) => async (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (!over || active.id === over.id) return;
+  const clearSection = async (store: GroceryStore, title: string) => {
+    const doomed = sectionList(items, store);
+    const count = doomed.length;
+    if (count === 0) return;
+    const noun = `${count} item${count === 1 ? '' : 's'}`;
+    if (typeof window !== 'undefined' && !window.confirm(`Delete all ${noun} from ${title}?`)) return;
 
-    const fromIndex = list.findIndex(i => i.id === active.id);
-    const toIndex = list.findIndex(i => i.id === over.id);
-    if (fromIndex < 0 || toIndex < 0) return;
-
-    const reordered = arrayMove(list, fromIndex, toIndex);
-    const newOrder = orderForDrop(reordered, toIndex);
-    const movedItem = list[fromIndex];
-    const updatedBody: GroceryBody = { ...(movedItem.body || {}), order: newOrder };
-
+    const ids = new Set(doomed.map(i => i.id));
     const prevItems = items;
-    setItems(items.map(i => i.id === movedItem.id ? { ...i, body: updatedBody } : i));
+    setItems(prev => prev.filter(i => !ids.has(i.id)));
+    const { error } = await supabase.from('items').delete().in('id', [...ids]);
+    if (error) { setItems(prevItems); return; }
 
-    const { error } = await supabase.from('items').update({ body: updatedBody }).eq('id', movedItem.id);
-    if (error) setItems(prevItems);
+    offerUndo(
+      title,
+      doomed as unknown as Record<string, unknown>[],
+      () => setItems(prev => [...prev, ...doomed.filter(d => !prev.some(p => p.id === d.id))]),
+      `Cleared ${noun} from ${title}`,
+    );
   };
 
-  const renderSection = (title: string, store: GroceryStore, list: GroceryItem[], input: string, setInput: (v: string) => void) => (
-    <div className="card" style={{ marginBottom: 24 }}>
-      <h3 className="mb-4">{title}</h3>
+  const handleDragStart = ({ active }: DragStartEvent) => {
+    dragSnapshot.current = itemsRef.current;
+    setActiveId(String(active.id));
+    const dragged = itemsRef.current.find(i => i.id === active.id);
+    setOriginStore(dragged ? storeOf(dragged) : null);
+  };
 
-      <div className="flex gap-2" style={{ marginBottom: 16 }}>
-        <input
-          type="text"
-          className="input"
-          placeholder={`Add to ${title}...`}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && addItem(store)}
-          maxLength={LIMITS.title}
-        />
-        <button className="btn" style={{ padding: '0 16px', width: 'auto' }} onClick={() => addItem(store)} aria-label={`Add to ${title}`}>
-          <Plus size={24} />
-        </button>
-      </div>
+  /**
+   * Crossing into another section happens here, mid-drag, so the row visibly
+   * joins the section under the finger and can then be positioned within it.
+   * Reordering inside a section is left to the sortable animation until drop.
+   */
+  const handleDragOver = ({ active, over }: DragOverEvent) => {
+    if (!over) { setOverStore(null); return; }
+    const current = itemsRef.current;
+    const dragged = current.find(i => i.id === active.id);
+    if (!dragged) return;
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-        {!loaded && list.length === 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '4px 0' }}>
-            <div className="skeleton" style={{ height: 14, width: '58%' }} />
-            <div className="skeleton" style={{ height: 14, width: '36%' }} />
-          </div>
-        )}
-        {loaded && list.length === 0 && <span style={{ color: 'var(--text-secondary)', fontSize: 14 }}>No items yet.</span>}
-        {list.length > 0 && (
-          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd(list)}>
-            <SortableContext items={list.map(i => i.id)} strategy={verticalListSortingStrategy}>
-              {list.map(item => (
-                <SortableGroceryRow
-                  key={item.id}
-                  id={item.id}
-                  title={item.title}
-                  isCompleted={item.is_completed}
-                  onToggle={() => toggleItem(item.id, item.is_completed)}
-                  onDelete={() => deleteItem(item.id)}
-                />
-              ))}
-            </SortableContext>
-          </DndContext>
-        )}
-      </div>
-    </div>
-  );
+    const overId = String(over.id);
+    const overItem = current.find(i => i.id === overId);
+    const target = storeFromContainerId(overId) ?? (overItem ? storeOf(overItem) : null);
+    setOverStore(target);
+    if (!target || target === storeOf(dragged)) return;
+
+    const plan = planDrop(current, dragged.id, overId);
+    if (plan) setItems(prev => prev.map(i => (i.id === dragged.id ? withPlacement(i, plan) : i)));
+  };
+
+  const endDrag = () => {
+    dragSnapshot.current = null;
+    setActiveId(null);
+    setOverStore(null);
+    setOriginStore(null);
+  };
+
+  const handleDragCancel = () => {
+    const snapshot = dragSnapshot.current;
+    endDrag();
+    if (snapshot) setItems(snapshot);
+  };
+
+  const handleDragEnd = async ({ active, over }: DragEndEvent) => {
+    const snapshot = dragSnapshot.current;
+    endDrag();
+    if (!snapshot) return;
+    // Released outside every section: treat as a cancel, including undoing any
+    // section change that happened while hovering.
+    if (!over) { setItems(snapshot); return; }
+
+    const id = String(active.id);
+    let next = itemsRef.current;
+    const plan = planDrop(next, id, String(over.id));
+    if (plan) {
+      next = next.map(i => (i.id === id ? withPlacement(i, plan) : i));
+      setItems(next);
+    }
+
+    const before = snapshot.find(i => i.id === id);
+    const after = next.find(i => i.id === id);
+    if (!before || !after) return;
+    if (storeOf(before) === storeOf(after) && effectiveOrder(before) === effectiveOrder(after)) return;
+
+    // Only the moved row is written: its order already sits between its new
+    // neighbours, and its store changes if it crossed sections.
+    const { error } = await supabase.from('items').update({ body: after.body }).eq('id', id);
+    if (error) setItems(snapshot);
+  };
+
+  const activeItem = activeId ? items.find(i => i.id === activeId) ?? null : null;
+  const dragging = activeItem !== null;
 
   return (
     <div>
       <PageHeader icon={ShoppingBag} color="#E05B1C" title="Groceries" />
       {snackbar}
-      {renderSection('Regular Groceries', 'regular', regularItems, regularInput, setRegularInput)}
-      {renderSection('Costco Run', 'costco', costcoItems, costcoInput, setCostcoInput)}
-      {renderSection('Asian Market', 'asian', asianItems, asianInput, setAsianInput)}
+
+      <DndContext
+        sensors={sensors}
+        collisionDetection={collisionDetection}
+        // Sections grow and shrink as a row crosses between them, so their
+        // drop zones must be re-measured continuously during the drag.
+        measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
+        onDragStart={handleDragStart}
+        onDragOver={handleDragOver}
+        onDragEnd={handleDragEnd}
+        onDragCancel={handleDragCancel}
+      >
+        {SECTIONS.map(({ store, title }) => {
+          const list = lists[store];
+          return (
+            <div key={store} className="card" style={{ marginBottom: 24 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 16 }}>
+                <h3 style={{ marginBottom: 0 }}>{title}</h3>
+                {list.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => clearSection(store, title)}
+                    aria-label={`Delete all items from ${title}`}
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0,
+                      padding: '6px 10px', fontSize: '0.8rem', fontWeight: 600,
+                      borderRadius: 999, border: '1px solid var(--hairline-strong)',
+                      background: 'transparent', color: 'var(--danger-color)',
+                      cursor: 'pointer', touchAction: 'manipulation',
+                    }}
+                  >
+                    <Trash2 size={14} /> Clear all
+                  </button>
+                )}
+              </div>
+
+              <div className="flex gap-2" style={{ marginBottom: 12 }}>
+                <input
+                  type="text"
+                  className="input"
+                  placeholder={`Add to ${title}...`}
+                  value={inputs[store]}
+                  onChange={e => setInputs(prev => ({ ...prev, [store]: e.target.value }))}
+                  onKeyDown={e => e.key === 'Enter' && addItem(store)}
+                  maxLength={LIMITS.title}
+                />
+                <button className="btn" style={{ padding: '0 16px', width: 'auto' }} onClick={() => addItem(store)} aria-label={`Add to ${title}`}>
+                  <Plus size={24} />
+                </button>
+              </div>
+
+              <GroceryDropZone
+                store={store}
+                ids={list.map(i => i.id)}
+                // Only a move *into* this section is highlighted; reordering
+                // within the section it started in needs no extra cue.
+                highlight={dragging && overStore === store && originStore !== store}
+              >
+                {!loaded && list.length === 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '4px 0' }}>
+                    <div className="skeleton" style={{ height: 14, width: '58%' }} />
+                    <div className="skeleton" style={{ height: 14, width: '36%' }} />
+                  </div>
+                )}
+                {loaded && list.length === 0 && (
+                  <span style={{ color: 'var(--text-secondary)', fontSize: 14, padding: '12px 0' }}>
+                    {dragging ? 'Drop here' : 'No items yet.'}
+                  </span>
+                )}
+                {list.map(item => (
+                  <SortableGroceryRow
+                    key={item.id}
+                    id={item.id}
+                    title={item.title}
+                    isCompleted={item.is_completed}
+                    onToggle={() => toggleItem(item.id, item.is_completed)}
+                    onDelete={() => deleteItem(item.id)}
+                  />
+                ))}
+              </GroceryDropZone>
+            </div>
+          );
+        })}
+
+        {/* Rendered outside the sections so the dragged row can travel between
+            them without being clipped or remounted under the finger. */}
+        <DragOverlay>
+          {activeItem ? (
+            <div
+              style={{
+                display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px',
+                background: 'var(--surface-color)', borderRadius: 12,
+                border: '1px solid var(--hairline-strong)',
+                boxShadow: '0 10px 28px rgba(0, 0, 0, 0.18)', cursor: 'grabbing',
+              }}
+            >
+              <GripVertical size={18} style={{ color: 'var(--text-secondary)' }} />
+              <span className={`checkbox-label ${activeItem.is_completed ? 'completed' : ''}`}>{activeItem.title}</span>
+            </div>
+          ) : null}
+        </DragOverlay>
+      </DndContext>
     </div>
   );
 }

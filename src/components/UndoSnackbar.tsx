@@ -3,8 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 
 interface PendingUndo {
-  label: string;
-  row: Record<string, unknown>;
+  message: string;
+  rows: Record<string, unknown>[];
   restore: () => void;
 }
 
@@ -24,9 +24,23 @@ export function useUndoDelete() {
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
-  const offerUndo = useCallback((label: string, row: Record<string, unknown>, restore: () => void) => {
+  /**
+   * `row` may be an array for bulk deletes (e.g. clearing a grocery section);
+   * undo re-inserts them all in one request. `message` overrides the default
+   * snackbar text, which quotes a single item's label.
+   */
+  const offerUndo = useCallback((
+    label: string,
+    row: Record<string, unknown> | Record<string, unknown>[],
+    restore: () => void,
+    message?: string,
+  ) => {
     if (timer.current) clearTimeout(timer.current);
-    setPending({ label, row, restore });
+    setPending({
+      message: message ?? `Deleted “${label}”`,
+      rows: Array.isArray(row) ? row : [row],
+      restore,
+    });
     timer.current = setTimeout(() => {
       timer.current = null;
       setPending(null);
@@ -40,7 +54,7 @@ export function useUndoDelete() {
     setPending(null);
     if (!p) return;
     p.restore();
-    supabase.from('items').insert(p.row).then(({ error }) => {
+    supabase.from('items').insert(p.rows).then(({ error }) => {
       if (error) {
         // Re-insert failed (rare: e.g. session expired). The realtime
         // subscription will reconcile local state with the server.
@@ -70,7 +84,7 @@ export function useUndoDelete() {
       }}
     >
       <span style={{ fontSize: '0.88rem', color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        Deleted “{pending.label}”
+        {pending.message}
       </span>
       <button
         type="button"
